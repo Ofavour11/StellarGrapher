@@ -93,6 +93,36 @@ This runs Postgres, the indexer (`indexer/`), and the frontend together — see 
 
 The Postgres port is published only on `127.0.0.1`. Compose uses `prism` as a local-development-only default for `POSTGRES_PASSWORD`; set a strong value in your environment before starting the stack if you need a different password. Do not use the default for a production deployment.
 
+### Content-Security-Policy
+
+`frontend/next.config.js` sets a `Content-Security-Policy` header on every response.
+
+API routes (`/api/*`) serve only data, so nothing may be loaded, run or framed:
+
+```
+default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+```
+
+Pages use a policy that lets the UI work:
+
+| Directive         | Value                                                          |
+| ----------------- | -------------------------------------------------------------- |
+| `default-src`     | `'self'`                                                       |
+| `script-src`      | `'self' 'unsafe-inline'` (plus `'unsafe-eval'` in development) |
+| `style-src`       | `'self' 'unsafe-inline'`                                       |
+| `img-src`         | `'self' data: blob:`                                           |
+| `font-src`        | `'self' data:`                                                 |
+| `connect-src`     | `'self'` and the Horizon and Soroban RPC origins               |
+| `object-src`      | `'none'`                                                       |
+| `base-uri`        | `'self'`                                                       |
+| `form-action`     | `'self'`                                                       |
+| `frame-ancestors` | `'none'`                                                       |
+
+The `connect-src` origins come from `NEXT_PUBLIC_HORIZON_URL` and
+`NEXT_PUBLIC_SOROBAN_RPC_URL` as they are **at build time**, so rebuild after
+changing them. If a reverse proxy adds its own `Content-Security-Policy`,
+browsers enforce both.
+
 ### Running against a local network (stellar-quickstart)
 
 If you're building Soroban contracts, you can run Prism against a local network instead of testnet or mainnet. [stellar-quickstart](https://github.com/stellar/stellar-quickstart) spins up a complete local Stellar network (Horizon, Soroban RPC, and a friendbot) in Docker, so you can deploy and inspect contracts without touching a public network.

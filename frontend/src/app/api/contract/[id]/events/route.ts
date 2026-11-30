@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getContractEventsPage } from "@/lib/soroban";
 import { parsePageRequest } from "@/lib/history-cursor";
+import { parseHistoryRange } from "@/lib/history-range";
 import { EVENT_PAGE_SIZE } from "@/lib/contract-lists";
 import { rateLimitRequest } from "@/lib/rate-limit";
 import { isValidContractId } from "@/lib/route-params";
@@ -92,13 +93,18 @@ export const GET = apiRoute(async (req: Request, { params }: Params) => {
   const url = new URL(req.url);
   const format = url.searchParams.get("format");
 
+  const { range, error: rangeError } = parseHistoryRange(url);
+  if (rangeError) {
+    return apiError(400, "INVALID_RANGE", rangeError, { headers: cors });
+  }
+
   if (format === "csv") {
     const request = parsePageRequest(url, EVENT_PAGE_SIZE);
     if (!request) {
       return apiError(400, "INVALID_CURSOR", "Invalid cursor", { headers: cors });
     }
 
-    const { items, error } = await getContractEventsPage(params.id, request);
+    const { items, error } = await getContractEventsPage(params.id, { ...request, range });
     if (error) {
       return apiError(502, "UPSTREAM_ERROR", error, { headers: cors });
     }
@@ -135,7 +141,7 @@ export const GET = apiRoute(async (req: Request, { params }: Params) => {
     return apiError(400, "INVALID_SORT", "Invalid sort direction", { headers: cors });
   }
 
-  const { items, nextCursor, error } = await getContractEventsPage(params.id, request);
+  const { items, nextCursor, error } = await getContractEventsPage(params.id, { ...request, range });
 
   if (error) {
     return apiError(502, "UPSTREAM_ERROR", error, { headers: cors });

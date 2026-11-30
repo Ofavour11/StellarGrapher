@@ -15,6 +15,10 @@ Unreleased changes live on `main` until a tagged release is cut.
 - **Breaking:** every API error is now `{ error: { code, message, details? } }`; the former top-level `error` string, `code`, `rpcUrl` and `docsUrl` fields moved into it (#51)
 
 ### Added
+- Event and invocation APIs filter by ledger or time range (#45)
+- Contract, WASM, ABI and ledger APIs send ETag and Cache-Control headers and answer 304 (#46)
+- `/api/contract/[id]/storage/keys` pages through a contract's storage keys (#47)
+- API responses send a strict Content-Security-Policy, documented in the self-hosting guide (#48)
 - The explorer transaction list scrolls infinitely through history and filters by Soroban operation type, a network stats page charts recent transaction fees, and contract invocations can be copied as cURL (#25, #26, #27, #28)
 - `/api/contract/[id]/abi` returns the parsed contract spec (#52)
 - `/api/search` returns categorised hits across contracts, transactions, accounts and ledgers (#50)

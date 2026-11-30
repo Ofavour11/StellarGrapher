@@ -17,6 +17,7 @@ import {
 import { config } from "./config";
 import { parseWasmSections } from "./wasm-sections";
 import { MAX_TTL_IDS } from "./ttl";
+import { isWithinTimeRange, type HistoryRange } from "./history-range";
 import type { HistoryPage, PageRequest } from "./history-cursor";
 import { EVENT_PAGE_SIZE, INVOCATION_PAGE_SIZE } from "./contract-lists";
 import {
@@ -286,7 +287,7 @@ export async function getContractEventsPage(
     };
   }
   if (request.before) return { items: [], nextCursor: null, error: null };
-  return { ...(await getContractEventsFromRpc(contractId, request.limit)), nextCursor: null };
+  return { ...(await getContractEventsFromRpc(contractId, request.limit, request.range)), nextCursor: null };
 }
 
 /**
@@ -314,17 +315,33 @@ interface RpcEventsResult {
   error: string | null;
 }
 
-async function getContractEventsFromRpc(contractId: string, limit: number): Promise<RpcEventsResult> {
+/** The most events one getEvents call may return. */
+const RPC_MAX_EVENTS = 10_000;
+
+async function getContractEventsFromRpc(
+  contractId: string,
+  limit: number,
+  range: HistoryRange = {}
+): Promise<RpcEventsResult> {
   try {
     const s = server();
     const latest = await s.getLatestLedger();
-    const startLedger = Math.max(1, latest.sequence - 17280);
+    const startLedger = Math.max(1, latest.sequence - 17280, range.ledgerFrom ?? 1);
+    const lastLedger = Math.min(latest.sequence, range.ledgerTo ?? latest.sequence);
+    // The range lies wholly outside the retention window.
+    if (startLedger > lastLedger) return { items: [], error: null };
+    // RPC can't filter by time, so fetch as much as it allows and filter here.
+    const byTime = Boolean(range.startTime || range.endTime);
     const res = await s.getEvents({
       startLedger,
+      // endLedger is exclusive.
+      ...(lastLedger < latest.sequence ? { endLedger: lastLedger + 1 } : {}),
       filters: [{ type: "contract", contractIds: [contractId] }],
-      limit,
+      limit: byTime ? RPC_MAX_EVENTS : limit,
     });
     const items = res.events
+      .filter((e) => isWithinTimeRange(e.ledgerClosedAt, range))
+      .slice(0, limit)
       .map((e) => ({
         id: e.id,
         contractId,
@@ -373,11 +390,16 @@ export async function getInvocationHistoryPage(
     };
   }
   if (request.before) return { items: [], nextCursor: null };
-  return { items: await getInvocationHistoryFromRpc(contractId, request.limit), nextCursor: null };
+  const items = await getInvocationHistoryFromRpc(contractId, request.limit, request.range);
+  return { items, nextCursor: null };
 }
 
-async function getInvocationHistoryFromRpc(contractId: string, limit: number): Promise<InvocationHistoryItem[]> {
-  const { items: events } = await getContractEventsFromRpc(contractId, 200);
+async function getInvocationHistoryFromRpc(
+  contractId: string,
+  limit: number,
+  range?: HistoryRange
+): Promise<InvocationHistoryItem[]> {
+  const { items: events } = await getContractEventsFromRpc(contractId, 200, range);
   const txHashes = Array.from(new Set(events.map((e) => e.txHash))).slice(0, limit);
 
   const CONCURRENCY = 4;

@@ -34,7 +34,7 @@ const endpoints: Endpoint[] = [
     method: "GET",
     path: "/api/contract/:id/events",
     description: "Events emitted by the contract.",
-    params: "limit (default 50, max 100), cursor",
+    params: "limit (default 50, max 100), cursor, ledgerFrom/ledgerTo or startTime/endTime (ISO 8601)",
     example: "/api/contract/CDPUJYCTPGPEGS6MBXYLEWTYSGCPVKUHCURLF2ORT3RAVL5TF5JKIAI5/events?limit=10",
     notes:
       "Full history since the indexer started, when one is configured (see indexer/), newest first. Each response has a nextCursor, null on the last page; pass it back as cursor to get the older events. Without an indexer, the RPC node's retention window (~24h on public nodes) is returned in one response and nextCursor is always null.",
@@ -43,7 +43,7 @@ const endpoints: Endpoint[] = [
     method: "GET",
     path: "/api/contract/:id/invocations",
     description: "Invocation history for the contract.",
-    params: "limit (default 20, max 100), cursor",
+    params: "limit (default 20, max 100), cursor, ledgerFrom/ledgerTo or startTime/endTime (ISO 8601)",
     example: "/api/contract/CDPUJYCTPGPEGS6MBXYLEWTYSGCPVKUHCURLF2ORT3RAVL5TF5JKIAI5/invocations",
     notes:
       "Full history since the indexer started, when one is configured, newest first, paged with nextCursor as for events. Otherwise derived from recent events and returned in one response, bounded by the same RPC retention window — contracts that never emit events won't show up.",
@@ -55,6 +55,14 @@ const endpoints: Endpoint[] = [
     example: "/api/contract/CDPUJYCTPGPEGS6MBXYLEWTYSGCPVKUHCURLF2ORT3RAVL5TF5JKIAI5/storage/full",
     notes:
       "Requires the indexer (returns 501 without one) — this is the one thing plain RPC access genuinely cannot do (no method exists to list a contract's storage keys). Forward-only: reflects activity since the indexer started, not full chain history.",
+  },
+  {
+    method: "GET",
+    path: "/api/contract/:id/storage/keys",
+    description: "Storage keys observed for the contract.",
+    params: "limit (default 50, max 100), cursor",
+    example: "/api/contract/CDPUJYCTPGPEGS6MBXYLEWTYSGCPVKUHCURLF2ORT3RAVL5TF5JKIAI5/storage/keys",
+    notes: "Requires the indexer (returns 503 without one). Paged with nextCursor.",
   },
   {
     method: "GET",
