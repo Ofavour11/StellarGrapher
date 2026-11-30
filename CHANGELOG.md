@@ -12,9 +12,13 @@ Unreleased changes live on `main` until a tagged release is cut.
 ## [Unreleased]
 
 ### Changed
+- `/api/contract/[id]/simulate` is limited to 5 requests per minute, down from 10 (#58)
 - **Breaking:** every API error is now `{ error: { code, message, details? } }`; the former top-level `error` string, `code`, `rpcUrl` and `docsUrl` fields moved into it (#51)
 
 ### Added
+- `/api/health` reports RPC, Horizon and Postgres status for load balancers and monitoring (#57)
+- Simulation results include a `feeBreakdown` and the `resources` used (#59)
+- `/api/contract/[id]/wasm` is cacheable for an hour and supports `ETag` revalidation (#60)
 - The explorer transaction list scrolls infinitely through history and filters by Soroban operation type, a network stats page charts recent transaction fees, and contract invocations can be copied as cURL (#25, #26, #27, #28)
 - `/api/contract/[id]/abi` returns the parsed contract spec (#52)
 - `/api/search` returns categorised hits across contracts, transactions, accounts and ledgers (#50)
