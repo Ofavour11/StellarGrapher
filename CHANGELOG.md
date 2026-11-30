@@ -36,12 +36,9 @@ Unreleased changes live on `main` until a tagged release is cut.
 - RPC event lookup failures reported separately from empty results (PR #184)
 
 ### Fixed
-<<<<<<< HEAD
 - API security: validate `contractId` and `txHash` route parameters with strict StrKey/hex regexes before RPC or database queries (#121)
 - The navbar highlights the active route (#38); copy buttons, the explorer page, and the empty storage view no longer reference missing names
-=======
 - Account, storage, and explorer views: missing or mismatched imports, a broken copy button label, and a duplicated storage lookup form
->>>>>>> 027d741 (docs: add changelog entry for issues #33-#36)
 - Contract page section-item count display (PR #179)
 - XDR decoder: split partial-decode from spec fuzz, improved error paths (PR #172)
 - API hardening: Horizon error propagation, pagination fixes (PR #174)
