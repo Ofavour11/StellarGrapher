@@ -11,6 +11,13 @@ interface Endpoint {
 const endpoints: Endpoint[] = [
   {
     method: "GET",
+    path: "/api/health",
+    description: "Status of the Soroban RPC, Horizon, and indexer database.",
+    example: "/api/health",
+    notes: "200 when ok, 503 when degraded. Not rate-limited.",
+  },
+  {
+    method: "GET",
     path: "/api/contract/:id",
     description: "Executable type, WASM hash, and instance storage for a contract.",
     example: "/api/contract/CDPUJYCTPGPEGS6MBXYLEWTYSGCPVKUHCURLF2ORT3RAVL5TF5JKIAI5",
@@ -71,7 +78,7 @@ const endpoints: Endpoint[] = [
     description: "Simulate a function call against current ledger state (read-only preview).",
     body: '{ "functionName": "current_root", "args": [{ "value": "42", "type": "U32" }] }',
     example: "/api/contract/CDPUJYCTPGPEGS6MBXYLEWTYSGCPVKUHCURLF2ORT3RAVL5TF5JKIAI5/simulate",
-    notes: "No signing, no submission, no funds at risk. Rate-limited more tightly than the read routes (10/min).",
+    notes: "No signing, no submission, no funds at risk. The response includes feeBreakdown and resources. Rate-limited more tightly than the read routes (5/min).",
   },
   {
     method: "GET",
@@ -102,7 +109,7 @@ export default function DocsPage() {
       <p className="text-prism-muted text-sm mb-8 max-w-2xl">
         Read-only JSON endpoints backing the explorer — the same data layer the UI uses. All GET routes are
         rate-limited to 30 requests/minute per client; <code className="font-mono">/simulate</code> to
-        10/minute. No API key required. Errors are returned as{" "}
+        5/minute (<code className="font-mono">/health</code> is exempt). No API key required. Errors are returned as{" "}
         <code className="font-mono">{"{ error: { code, message, details? } }"}</code>.
       </p>
 

@@ -54,6 +54,12 @@ async function problemDetail(res: Response): Promise<string | undefined> {
   }
 }
 
+/** Throws unless Horizon answers its root endpoint. */
+export async function checkHorizonHealth(): Promise<void> {
+  const res = await fetch(`${BASE_URL}/`, { cache: "no-store", signal: AbortSignal.timeout(3_000) });
+  if (!res.ok) throw new HorizonError(res.status, "/");
+}
+
 // Horizon's JSON as it actually arrives. Worth spelling out rather than
 // reaching into `any`: Horizon returns several numeric fields as strings
 // (anything that can exceed 2^53 — fees, balances, sequence numbers), and

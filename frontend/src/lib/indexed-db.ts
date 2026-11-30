@@ -56,6 +56,21 @@ function getPool(): Pool {
   return pool;
 }
 
+let pendingPing: Promise<void> | undefined;
+
+/**
+ * Throws unless Postgres answers a trivial query. Calls made while one is still
+ * waiting share it, so a hung database can't tie up the pool with health checks.
+ */
+export function pingDatabase(): Promise<void> {
+  pendingPing ??= (async () => {
+    await getPool().query("SELECT 1");
+  })().finally(() => {
+    pendingPing = undefined;
+  });
+  return pendingPing;
+}
+
 export interface IndexedInvocation {
   txHash: string;
   ledger: number;

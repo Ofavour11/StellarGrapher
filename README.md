@@ -162,7 +162,7 @@ The header is only sent in production and only when the configured site URL is H
 
 ### Rate limits and reverse proxies
 
-Every `/api/*` route is rate-limited per client: 30 requests per minute, except `/api/contract/[id]/simulate` at 10 per minute. Each route keeps its own counter, so hitting the limit on one route doesn't block the others. Over the limit, the API returns `429` with a `Retry-After` header (in seconds).
+Every `/api/*` route except `/api/health` is rate-limited per client: 30 requests per minute, except `/api/contract/[id]/simulate` at 5 per minute. Each route keeps its own counter, so hitting the limit on one route doesn't block the others. Over the limit, the API returns `429` with a `Retry-After` header (in seconds).
 
 **How a client is identified.** Prism has no trusted-proxy setting. It takes the **first (leftmost) entry of the `X-Forwarded-For` header** as the client's address, and uses nothing else, not even the socket address. This has three consequences:
 

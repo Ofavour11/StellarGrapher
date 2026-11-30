@@ -12,6 +12,7 @@ Responses are JSON (the CSV exports excepted). Errors always use the
 
 | Method | Path                                   | Description                                                        |
 | ------ | -------------------------------------- | ------------------------------------------------------------------ |
+| `GET`  | `/api/health`                          | Status of the RPC, Horizon and Postgres components.                |
 | `GET`  | `/api/ledger/[seq]`                    | A single ledger by sequence number.                                |
 | `GET`  | `/api/tx/[hash]`                       | A single transaction by hash.                                      |
 | `GET`  | `/api/contract/[id]`                   | Contract metadata: executable, storage summary, deployment info.   |
@@ -28,6 +29,50 @@ Responses are JSON (the CSV exports excepted). Errors always use the
 Paginated endpoints accept `?limit=` and `?cursor=` query parameters; see
 [ADR 0001](../adr/0001-cursor-based-pagination.md) for why pagination is
 cursor-based rather than offset-based.
+
+## Health
+
+`GET /api/health` checks the Soroban RPC node, Horizon and the indexer's
+Postgres database. It answers `200` when `status` is `ok` and `503` when it is
+`degraded`, with the same body either way:
+
+```json
+{ "status": "ok", "components": { "rpc": "ok", "horizon": "ok", "db": "not_configured" } }
+```
+
+A component is `ok`, `down` (failed or took over 3 seconds) or, for `db` without
+a `DATABASE_URL`, `not_configured`, which doesn't degrade the status. Results are
+reused for 5 seconds, and the endpoint isn't rate-limited.
+
+## Simulation
+
+A successful `POST /api/contract/[id]/simulate` includes the fees (in stroops)
+and the resources the call needs:
+
+```json
+{
+  "success": true,
+  "returnValue": "42",
+  "resourceFeeStroops": "58000",
+  "instructions": 1200000,
+  "feeBreakdown": { "inclusionFee": "100", "resourceFee": "58000", "refundableFee": "12000" },
+  "resources": { "instructions": 1200000, "readBytes": 0, "writeBytes": 116, "readEntries": 2, "writeEntries": 1 }
+}
+```
+
+- `inclusionFee` is the network minimum; busy ledgers can require more.
+- `resourceFee` includes `refundableFee`.
+- `refundableFee` is estimated from the network's current fee rates, and is
+  `null` when they can't be read.
+- `readEntries` and `writeEntries` count the read-only and read-write footprint.
+
+## WASM caching
+
+`/api/contract/[id]/wasm` answers with
+`Cache-Control: public, max-age=3600, immutable` and an `ETag` derived from the
+ledger that uploaded the WASM and its hash. Send it back in `If-None-Match` to
+get a `304`. A client that honours the TTL can see the old WASM for up to an
+hour after a contract is upgraded.
 
 ## Contract ABI
 
@@ -122,7 +167,8 @@ curl --compressed -D - -o /dev/null http://localhost:3000/api/tx/<hash>
 
 ## Rate limiting
 
-Every `/api/*` route is rate-limited **per client** with a fixed-window counter.
+Every `/api/*` route except `/api/health` is rate-limited **per client** with a
+fixed-window counter.
 Each route keeps its own counter, so exhausting the limit on one route does not
 block the others. Counters live in memory, one set per process.
 
@@ -138,7 +184,7 @@ block the others. Counters live in memory, one set per process.
 | `/api/contract/[id]/invocations`                 | `contract-invocations`     | 30 / min   |
 | `/api/contract/[id]/events`                      | `contract-events`          | 30 / min   |
 | `/api/contract/[id]/wasm`                        | `contract-wasm`            | 30 / min   |
-| `/api/contract/[id]/simulate`                    | `contract-simulate`        | **10 / min** |
+| `/api/contract/[id]/simulate`                    | `contract-simulate`        | **5 / min**  |
 | `/api/contract/[id]/abi`                         | `contract-abi`             | 30 / min   |
 | `/api/account/[id]/contracts`                    | `account-contracts`        | 30 / min   |
 | `/api/search`                                    | `search`                   | 30 / min   |

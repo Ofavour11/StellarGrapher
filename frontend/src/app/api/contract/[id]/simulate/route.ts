@@ -9,6 +9,9 @@ import { apiRoute, methodNotAllowed } from "@/lib/api-route";
 
 export const dynamic = "force-dynamic";
 
+/** Simulation costs the RPC far more than a read, so it gets a tighter limit of its own. */
+const MAX_SIMULATIONS_PER_MINUTE = 5;
+
 /** Keep simulation payloads bounded while allowing larger structured arguments. */
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -87,7 +90,10 @@ function extractGasEstimate(result: unknown): GasEstimate | null {
 }
 
 export const POST = apiRoute(async (req: Request, { params }: Params) => {
-  const limited = rateLimitRequest(req, { scope: "contract-simulate", max: 10 });
+  const limited = rateLimitRequest(req, {
+    scope: "contract-simulate",
+    max: MAX_SIMULATIONS_PER_MINUTE,
+  });
   if (limited) return limited;
 
   if (!isValidContractId(params.id)) {
