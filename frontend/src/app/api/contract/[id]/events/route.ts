@@ -34,7 +34,8 @@ function corsHeaders(req: Request): Record<string, string> {
   const allowOrigin = resolveAllowedOrigin(req);
   const headers: Record<string, string> = {
     "Access-Control-Allow-Methods": "GET, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Request-ID",
+    "Access-Control-Expose-Headers": "X-Request-ID",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",
   };

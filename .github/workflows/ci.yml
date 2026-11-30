@@ -32,6 +32,23 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
 
+  openapi:
+    name: Validate OpenAPI spec
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      # Also fails when a route or method is missing from the spec.
+      - run: npm run openapi:validate
+
   indexer:
     name: Indexer Type Check & Build
     runs-on: ubuntu-latest

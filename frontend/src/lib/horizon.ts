@@ -1,5 +1,6 @@
 import type { AccountRecord, LedgerRecord, TransactionRecord } from "@/types";
 import { config } from "./config";
+import { logger } from "./logger";
 
 const BASE_URL = config.horizonUrl;
 
@@ -35,7 +36,7 @@ async function get<T>(path: string, revalidate = REVALIDATE_SHORT): Promise<T> {
   if (!res.ok) {
     const detail = await problemDetail(res);
     // A 404 is an ordinary answer ("no such record"), so it stays out of the log.
-    if (res.status !== 404) console.error(`Horizon ${res.status} for ${path}: ${detail ?? "no detail"}`);
+    if (res.status !== 404) logger.error(`Horizon ${res.status} for ${path}: ${detail ?? "no detail"}`);
     throw new HorizonError(res.status, path, detail);
   }
   return res.json();

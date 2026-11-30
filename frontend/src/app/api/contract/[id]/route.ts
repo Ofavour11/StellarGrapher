@@ -33,7 +33,8 @@ function withCors(req: Request, res: NextResponse): NextResponse {
   }
   // Credentials are not allowed by default.
   res.headers.set("Access-Control-Allow-Methods", "GET, OPTIONS");
-  res.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Request-ID");
+  res.headers.set("Access-Control-Expose-Headers", "X-Request-ID");
   return res;
 }
 

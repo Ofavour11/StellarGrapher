@@ -15,6 +15,10 @@ Unreleased changes live on `main` until a tagged release is cut.
 - **Breaking:** every API error is now `{ error: { code, message, details? } }`; the former top-level `error` string, `code`, `rpcUrl` and `docsUrl` fields moved into it (#51)
 
 ### Added
+- Every response carries an `X-Request-ID` header, echoed from the client when sent, and server log lines are prefixed with it (#53)
+- `/api/tx/[hash]/events` returns the contract events a transaction emitted (#54)
+- `/api/ledger/[seq]/contracts` lists the contracts existing at a ledger, paginated; requires the indexer (#55)
+- OpenAPI 3.1 spec served at `/api/openapi.json` and validated in CI (#56)
 - The explorer transaction list scrolls infinitely through history and filters by Soroban operation type, a network stats page charts recent transaction fees, and contract invocations can be copied as cURL (#25, #26, #27, #28)
 - `/api/contract/[id]/abi` returns the parsed contract spec (#52)
 - `/api/search` returns categorised hits across contracts, transactions, accounts and ledgers (#50)

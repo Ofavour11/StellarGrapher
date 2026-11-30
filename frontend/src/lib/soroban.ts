@@ -15,6 +15,7 @@ import {
   scValToDisplay,
 } from "./xdr";
 import { config } from "./config";
+import { logger } from "./logger";
 import { parseWasmSections } from "./wasm-sections";
 import { MAX_TTL_IDS } from "./ttl";
 import type { HistoryPage, PageRequest } from "./history-cursor";
@@ -27,6 +28,8 @@ import {
   getIndexedStorageEntries,
   getIndexedInvocationReturnValue,
   searchIndexedEvents,
+  getIndexedTransactionEvents,
+  type IndexedSearchEvent,
 } from "./indexed-db";
 
 const RPC_URL = config.sorobanRpcUrl;
@@ -100,7 +103,7 @@ export async function getContractInfo(contractId: string): Promise<ContractInfo 
       const latest = await server().getLatestLedger();
       ttl = Math.max(0, info.liveUntilLedgerSeq - latest.sequence);
     } catch (err) {
-      console.warn("[soroban] could not fetch latest ledger for contract TTL", err);
+      logger.warn("[soroban] could not fetch latest ledger for contract TTL", err);
     }
   }
 
@@ -133,7 +136,7 @@ export async function getContractTtls(contractIds: string[]): Promise<Record<str
     }
     return ttls;
   } catch (err) {
-    console.warn("[soroban] could not fetch contract TTLs", err);
+    logger.warn("[soroban] could not fetch contract TTLs", err);
     return {};
   }
 }
@@ -296,8 +299,11 @@ export async function getContractEventsPage(
  */
 export async function searchEvents(query: string, limit = 20): Promise<ContractEvent[]> {
   if (!isIndexerConfigured()) return [];
-  const events = await searchIndexedEvents(query, limit);
-  return events.map((e) => ({
+  return (await searchIndexedEvents(query, limit)).map(fromIndexedEvent);
+}
+
+function fromIndexedEvent(e: IndexedSearchEvent): ContractEvent {
+  return {
     id: e.eventId,
     contractId: e.contractId,
     type: e.type,
@@ -306,7 +312,49 @@ export async function searchEvents(query: string, limit = 20): Promise<ContractE
     txHash: e.txHash,
     ledger: e.ledger,
     timestamp: e.createdAt,
-  }));
+  };
+}
+
+/**
+ * The contract events one transaction emitted. Reads the RPC node, falling back
+ * to the indexer for transactions outside its retention window. Returns null
+ * when neither has them, and throws if the RPC fails and the indexer can't help.
+ */
+export async function getTransactionEvents(txHash: string): Promise<ContractEvent[] | null> {
+  let rpcFailure: { error: unknown } | undefined;
+  try {
+    const res = await server().getTransaction(txHash);
+    if (res.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) {
+      const timestamp = new Date(res.createdAt * 1000).toISOString();
+      // Grouped by operation; ids match the ones the indexer assigns.
+      return res.events.contractEventsXdr.flatMap((events, opIndex) =>
+        events.flatMap((event, eventIndex) => {
+          const contractId = event.contractId() as unknown as Buffer | null;
+          if (event.type().name !== "contract" || !contractId) return [];
+          const body = event.body().v0();
+          return [
+            {
+              id: `${txHash}-${opIndex}-${eventIndex}`,
+              contractId: StrKey.encodeContract(contractId),
+              type: "contract",
+              topic: body.topics().map(scValToDisplay),
+              value: scValToDisplay(body.data()),
+              txHash,
+              ledger: res.ledger,
+              timestamp,
+            },
+          ];
+        })
+      );
+    }
+  } catch (error) {
+    rpcFailure = { error };
+  }
+
+  const indexed = await getIndexedTransactionEvents(txHash);
+  if (indexed.length > 0) return indexed.map(fromIndexedEvent);
+  if (rpcFailure) throw rpcFailure.error;
+  return null;
 }
 
 interface RpcEventsResult {
