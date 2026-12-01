@@ -28,6 +28,10 @@ const contentSecurityPolicy = [
   "frame-ancestors 'none'",
 ].join("; ");
 
+// API responses are data: if a browser renders one, it may load and run nothing.
+const apiContentSecurityPolicy =
+  "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 // Enforce HTTPS for returning visitors, but only for production HTTPS deployments.
 const isHttpsDeployment =
   !isDev && (process.env.NEXT_PUBLIC_SITE_URL || "").startsWith("https://");
@@ -55,6 +59,11 @@ const nextConfig = {
               ]
             : []),
         ],
+      },
+      // Must follow the catch-all: the last match for a header key wins.
+      {
+        source: "/api/:path*",
+        headers: [{ key: "Content-Security-Policy", value: apiContentSecurityPolicy }],
       },
     ];
   },

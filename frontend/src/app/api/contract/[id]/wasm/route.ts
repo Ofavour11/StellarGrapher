@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getContractInfo, getContractWasmInfo } from "@/lib/soroban";
+import { getContractInfo, getContractWasm, getContractWasmInfo, getWasmUploadLedger, isRpcUnreachableError } from "@/lib/soroban";
+import { matchesEtag, wasmEtag } from "@/lib/http-cache";
 import { rateLimitRequest } from "@/lib/rate-limit";
 import { isValidContractId } from "@/lib/route-params";
 import { apiError } from "@/lib/api-error";
@@ -7,28 +8,70 @@ import { apiRoute, methodNotAllowed } from "@/lib/api-route";
 
 export const dynamic = "force-dynamic";
 
+const CACHE_CONTROL = "public, max-age=3600, immutable";
+
 interface Params { params: { id: string } }
 
+/**
+ * Download a contract's raw WASM bytecode. `?format=json` returns its size and
+ * parsed spec instead.
+ */
 export const GET = apiRoute(async (req: Request, { params }: Params) => {
   const limited = rateLimitRequest(req, { scope: "contract-wasm" });
   if (limited) return limited;
 
   if (!isValidContractId(params.id)) {
-    return NextResponse.json({ error: "Invalid contract ID format" }, { status: 400 });
+    return apiError(400, "INVALID_PARAMETER", "Invalid contract ID format");
   }
 
-  const info = await getContractInfo(params.id);
+  let info: Awaited<ReturnType<typeof getContractInfo>>;
+  try {
+    info = await getContractInfo(params.id);
+  } catch (err) {
+    if (isRpcUnreachableError(err)) {
+      return apiError(502, "RPC_UNREACHABLE", "RPC unreachable");
+    }
+    throw err;
+  }
+
   if (!info) {
     return apiError(404, "CONTRACT_NOT_FOUND", "Contract not found or unreachable");
   }
   if (info.executable !== "wasm") {
     return apiError(400, "NOT_A_WASM_CONTRACT", "This contract has no WASM — it's a Stellar Asset Contract");
   }
-  const wasm = await getContractWasmInfo(params.id);
-  if (!wasm) {
+
+  const uploadLedger = info.wasmHash ? await getWasmUploadLedger(info.wasmHash) : null;
+  const etag = uploadLedger === null ? null : wasmEtag(uploadLedger, info.wasmHash!);
+  const headers: Record<string, string> = {
+    "Cache-Control": CACHE_CONTROL,
+    ...(etag ? { ETag: etag } : {}),
+  };
+  if (etag && matchesEtag(req.headers.get("if-none-match"), etag)) {
+    return new Response(null, { status: 304, headers: { ...headers, Vary: "Accept-Encoding" } });
+  }
+
+  if (new URL(req.url).searchParams.get("format") === "json") {
+    const parsed = await getContractWasmInfo(params.id);
+    if (!parsed) return apiError(502, "UPSTREAM_ERROR", "Could not fetch WASM bytecode");
+    return NextResponse.json(parsed, { headers });
+  }
+
+  let rawWasm: Buffer;
+  try {
+    rawWasm = await getContractWasm(params.id);
+  } catch (err) {
+    console.warn("[api] could not fetch WASM bytecode", err);
     return apiError(502, "UPSTREAM_ERROR", "Could not fetch WASM bytecode");
   }
-  return NextResponse.json(wasm);
+
+  return new NextResponse(new Uint8Array(rawWasm), {
+    headers: {
+      "Content-Type": "application/wasm",
+      "Content-Disposition": `attachment; filename="${params.id}.wasm"`,
+      ...headers,
+    },
+  });
 });
 
 export const { POST, PUT, PATCH, DELETE } = {

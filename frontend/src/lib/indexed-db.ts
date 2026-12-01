@@ -1,5 +1,6 @@
 import { Pool, type PoolConfig } from "pg";
 import { takePage, type HistoryPage, type PageRequest } from "./history-cursor";
+import { MAX_INDEXED_LEDGER, type HistoryRange } from "./history-range";
 
 let pool: Pool | undefined;
 
@@ -56,6 +57,21 @@ function getPool(): Pool {
   return pool;
 }
 
+let pendingPing: Promise<void> | undefined;
+
+/**
+ * Throws unless Postgres answers a trivial query. Calls made while one is still
+ * waiting share it, so a hung database can't tie up the pool with health checks.
+ */
+export function pingDatabase(): Promise<void> {
+  pendingPing ??= (async () => {
+    await getPool().query("SELECT 1");
+  })().finally(() => {
+    pendingPing = undefined;
+  });
+  return pendingPing;
+}
+
 export interface IndexedInvocation {
   txHash: string;
   ledger: number;
@@ -64,6 +80,18 @@ export interface IndexedInvocation {
   args: unknown;
   successful: boolean;
   sourceAccount: string;
+}
+
+/** SQL for the range bounds, bound to parameters $5 to $8. */
+const RANGE_SQL = `AND ($5::bigint IS NULL OR ledger >= $5::bigint)
+       AND ($6::bigint IS NULL OR ledger <= $6::bigint)
+       AND ($7::timestamptz IS NULL OR "createdAt" >= ($7::timestamptz AT TIME ZONE 'UTC'))
+       AND ($8::timestamptz IS NULL OR "createdAt" <= ($8::timestamptz AT TIME ZONE 'UTC'))`;
+
+function rangeParams({ ledgerFrom, ledgerTo, startTime, endTime }: HistoryRange = {}) {
+  const clamp = (ledger?: number) =>
+    ledger === undefined ? null : Math.min(ledger, MAX_INDEXED_LEDGER + 1);
+  return [clamp(ledgerFrom), clamp(ledgerTo), startTime ?? null, endTime ?? null];
 }
 
 /** The stored return value for a transaction, when the indexer has one. */
@@ -82,7 +110,7 @@ export async function getIndexedInvocationReturnValue(txHash: string): Promise<s
  */
 export async function getIndexedInvocations(
   contractId: string,
-  { limit, before }: PageRequest
+  { limit, before, range }: PageRequest
 ): Promise<HistoryPage<IndexedInvocation>> {
   if (!isIndexerConfigured()) return { items: [], nextCursor: null };
   const { rows } = await getPool().query(
@@ -90,9 +118,10 @@ export async function getIndexedInvocations(
      FROM "Invocation"
      WHERE "contractId" = $1
        AND ($2::int IS NULL OR (ledger, id) < ($2::int, $3::text))
+       ${RANGE_SQL}
      ORDER BY ledger DESC, id DESC
      LIMIT $4`,
-    [contractId, before?.ledger ?? null, before?.id ?? null, limit + 1]
+    [contractId, before?.ledger ?? null, before?.id ?? null, limit + 1, ...rangeParams(range)]
   );
   const page = takePage(rows, limit);
   return {
@@ -147,7 +176,7 @@ export interface IndexedEvent {
  */
 export async function getIndexedEvents(
   contractId: string,
-  { limit, before }: PageRequest
+  { limit, before, range }: PageRequest
 ): Promise<HistoryPage<IndexedEvent>> {
   if (!isIndexerConfigured()) return { items: [], nextCursor: null };
   const { rows } = await getPool().query(
@@ -155,9 +184,10 @@ export async function getIndexedEvents(
      FROM "ContractEventRecord"
      WHERE "contractId" = $1
        AND ($2::int IS NULL OR (ledger, id) < ($2::int, $3::text))
+       ${RANGE_SQL}
      ORDER BY ledger DESC, id DESC
      LIMIT $4`,
-    [contractId, before?.ledger ?? null, before?.id ?? null, limit + 1]
+    [contractId, before?.ledger ?? null, before?.id ?? null, limit + 1, ...rangeParams(range)]
   );
   const page = takePage(rows, limit);
   return {
@@ -302,6 +332,66 @@ export async function getIndexedStorageEntries(contractId: string): Promise<Inde
     }));
 }
 
+export interface IndexedStorageKey {
+  durability: string;
+  key: string;
+  /** The ledger of the key's latest change. */
+  ledger: number;
+}
+
+/** The (durability, key) pair a storage-key cursor continues after, or null when malformed. */
+export function parseStorageKeyCursor(id: string): [string, string] | null {
+  try {
+    const parsed: unknown = JSON.parse(id);
+    if (Array.isArray(parsed) && parsed.length === 2 && parsed.every((p) => typeof p === "string")) {
+      return [parsed[0], parsed[1]];
+    }
+  } catch {
+    // A cursor from another endpoint holds a plain row id.
+  }
+  return null;
+}
+
+/**
+ * One page of the live storage keys the indexer has seen for a contract, ordered
+ * by durability then key, so a key updated between pages doesn't move.
+ */
+export async function getIndexedStorageKeys(
+  contractId: string,
+  { limit, before }: PageRequest
+): Promise<HistoryPage<IndexedStorageKey>> {
+  if (!isIndexerConfigured()) return { items: [], nextCursor: null };
+  const after = before ? parseStorageKeyCursor(before.id) : null;
+  const { rows } = await getPool().query(
+    `SELECT durability, "keyDisplay", ledger
+     FROM (
+       SELECT DISTINCT ON (durability, "keyDisplay")
+         durability, "keyDisplay", ledger, "changeType"
+       FROM "StorageChange"
+       WHERE "contractId" = $1 AND "changeType" != 'state'
+         AND ($2::text IS NULL OR (durability, "keyDisplay") > ($2::text, $3::text))
+       ORDER BY durability, "keyDisplay", ledger DESC, "changeIndex" DESC
+     ) latest
+     WHERE "changeType" != 'removed'
+     ORDER BY durability, "keyDisplay"
+     LIMIT $4`,
+    [contractId, after?.[0] ?? null, after?.[1] ?? null, limit + 1]
+  );
+  const page = takePage(
+    rows.map((r) => ({
+      durability: r.durability,
+      key: r.keyDisplay,
+      ledger: r.ledger,
+      id: JSON.stringify([r.durability, r.keyDisplay]),
+    })),
+    limit
+  );
+  return {
+    items: page.rows.map(({ durability, key, ledger }) => ({ durability, key, ledger })),
+    nextCursor: page.nextCursor,
+  };
+}
+
 export interface IndexedAccountContract {
   contractId: string;
   creator: string;
@@ -345,6 +435,23 @@ export async function getIndexedAccountContracts(
     })),
     nextCursor: page.nextCursor,
   };
+}
+
+/**
+ * How many distinct contracts were invoked or emitted an event after
+ * `sinceLedger`. Null without an indexer, since RPC can't answer this.
+ */
+export async function countIndexedActiveContracts(sinceLedger: number): Promise<number | null> {
+  if (!isIndexerConfigured()) return null;
+  const { rows } = await getPool().query(
+    `SELECT COUNT(*)::int AS count FROM (
+       SELECT "contractId" FROM "Invocation" WHERE ledger > $1
+       UNION
+       SELECT "contractId" FROM "ContractEventRecord" WHERE ledger > $1
+     ) AS active`,
+    [sinceLedger]
+  );
+  return rows[0].count;
 }
 
 /**

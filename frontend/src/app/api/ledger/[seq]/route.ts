@@ -3,6 +3,7 @@ import { getLedger } from "@/lib/horizon";
 import { rateLimitRequest } from "@/lib/rate-limit";
 import { apiError } from "@/lib/api-error";
 import { apiRoute, methodNotAllowed } from "@/lib/api-route";
+import { cacheHeaders, ledgerEtag, notModified } from "@/lib/http-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +23,8 @@ export const GET = apiRoute(async (req: Request, { params }: Params) => {
 
   try {
     const ledger = await getLedger(seq);
-    return NextResponse.json(ledger);
+    const etag = ledgerEtag("ledger", ledger.sequence);
+    return notModified(req, etag) ?? NextResponse.json(ledger, { headers: cacheHeaders(etag) });
   } catch {
     return apiError(404, "LEDGER_NOT_FOUND", "Ledger not found");
   }
