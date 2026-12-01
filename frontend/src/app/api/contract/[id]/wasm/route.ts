@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getContractInfo, getContractWasmInfo, getWasmUploadLedger } from "@/lib/soroban";
 import { getContractInfo, getContractWasm, getContractWasmInfo, getWasmUploadLedger, isRpcUnreachableError } from "@/lib/soroban";
 import { matchesEtag, wasmEtag } from "@/lib/http-cache";
 import { rateLimitRequest } from "@/lib/rate-limit";
@@ -51,6 +52,11 @@ export const GET = apiRoute(async (req: Request, { params }: Params) => {
     return new Response(null, { status: 304, headers: { ...headers, Vary: "Accept-Encoding" } });
   }
 
+  const wasm = await getContractWasmInfo(params.id);
+  if (!wasm) {
+    return apiError(502, "UPSTREAM_ERROR", "Could not fetch WASM bytecode");
+  }
+  return NextResponse.json(wasm, { headers });
   if (new URL(req.url).searchParams.get("format") === "json") {
     const parsed = await getContractWasmInfo(params.id);
     if (!parsed) return apiError(502, "UPSTREAM_ERROR", "Could not fetch WASM bytecode");
