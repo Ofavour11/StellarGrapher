@@ -35,6 +35,8 @@ function withCors<R extends Response>(req: Request, res: R): R {
   if (allowedOrigin !== "*") res.headers.append("Vary", "Origin");
   // Credentials are not allowed by default.
   res.headers.set("Access-Control-Allow-Methods", "GET, OPTIONS");
+  res.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Request-ID");
+  res.headers.set("Access-Control-Expose-Headers", "X-Request-ID");
   res.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-None-Match, X-Request-ID");
   res.headers.set("Access-Control-Expose-Headers", "ETag, X-Request-ID");
   return res;
