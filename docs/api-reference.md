@@ -306,6 +306,7 @@ Match on `code`; the wording of `message` may change.
 | `PAYLOAD_TOO_LARGE`       | 413    | The request body is over the size limit.                       |
 | `RATE_LIMITED`            | 429    | Over the rate limit; `details.retryAfter` is in seconds.       |
 | `INTERNAL_ERROR`          | 500    | Unexpected server failure.                                     |
+| `INDEXER_NOT_CONFIGURED`  | 501, 503 | The endpoint needs the indexer.                              |
 | `INDEXER_NOT_CONFIGURED`  | 501, 503 | The endpoint needs the indexer (`503` from account contracts). |
 | `RPC_UNREACHABLE`         | 502    | The Soroban RPC node couldn't be reached.                      |
 | `UPSTREAM_ERROR`          | 502    | Horizon or the RPC node failed to answer the request.          |
