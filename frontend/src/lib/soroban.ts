@@ -15,9 +15,11 @@ import {
   scValToDisplay,
 } from "./xdr";
 import { config } from "./config";
+import { logger } from "./logger";
 import { parseWasmSections } from "./wasm-sections";
 import { getFeeRates, nonRefundableFee } from "./soroban-fees";
 import { MAX_TTL_IDS } from "./ttl";
+import { isWithinTimeRange, type HistoryRange } from "./history-range";
 import type { HistoryPage, PageRequest } from "./history-cursor";
 import { EVENT_PAGE_SIZE, INVOCATION_PAGE_SIZE } from "./contract-lists";
 import {
@@ -28,6 +30,8 @@ import {
   getIndexedStorageEntries,
   getIndexedInvocationReturnValue,
   searchIndexedEvents,
+  getIndexedTransactionEvents,
+  type IndexedSearchEvent,
 } from "./indexed-db";
 
 const RPC_URL = config.sorobanRpcUrl;
@@ -101,7 +105,7 @@ export async function getContractInfo(contractId: string): Promise<ContractInfo 
       const latest = await server().getLatestLedger();
       ttl = Math.max(0, info.liveUntilLedgerSeq - latest.sequence);
     } catch (err) {
-      console.warn("[soroban] could not fetch latest ledger for contract TTL", err);
+      logger.warn("[soroban] could not fetch latest ledger for contract TTL", err);
     }
   }
 
@@ -134,7 +138,7 @@ export async function getContractTtls(contractIds: string[]): Promise<Record<str
     }
     return ttls;
   } catch (err) {
-    console.warn("[soroban] could not fetch contract TTLs", err);
+    logger.warn("[soroban] could not fetch contract TTLs", err);
     return {};
   }
 }
@@ -233,6 +237,11 @@ export async function getContractWasmInfo(contractId: string): Promise<ContractW
   }
 }
 
+/** A WASM contract's raw bytecode. Throws when the RPC node can't supply it. */
+export async function getContractWasm(contractId: string): Promise<Buffer> {
+  return server().getContractWasmByContractId(contractId);
+}
+
 const wasmUploadLedgerCache = new Map<string, number>();
 
 /**
@@ -265,6 +274,7 @@ export async function getWasmUploadLedger(wasmHash: string): Promise<number | nu
 export async function checkRpcHealth(): Promise<void> {
   const { status } = await server().getHealth();
   if (status !== "healthy") throw new Error(`Soroban RPC reports status "${status}"`);
+
 }
 
 /** Exported for testing only — clears the in-memory WASM ABI cache. */
@@ -322,7 +332,7 @@ export async function getContractEventsPage(
     };
   }
   if (request.before) return { items: [], nextCursor: null, error: null };
-  return { ...(await getContractEventsFromRpc(contractId, request.limit)), nextCursor: null };
+  return { ...(await getContractEventsFromRpc(contractId, request.limit, request.range)), nextCursor: null };
 }
 
 /**
@@ -332,8 +342,11 @@ export async function getContractEventsPage(
  */
 export async function searchEvents(query: string, limit = 20): Promise<ContractEvent[]> {
   if (!isIndexerConfigured()) return [];
-  const events = await searchIndexedEvents(query, limit);
-  return events.map((e) => ({
+  return (await searchIndexedEvents(query, limit)).map(fromIndexedEvent);
+}
+
+function fromIndexedEvent(e: IndexedSearchEvent): ContractEvent {
+  return {
     id: e.eventId,
     contractId: e.contractId,
     type: e.type,
@@ -342,7 +355,49 @@ export async function searchEvents(query: string, limit = 20): Promise<ContractE
     txHash: e.txHash,
     ledger: e.ledger,
     timestamp: e.createdAt,
-  }));
+  };
+}
+
+/**
+ * The contract events one transaction emitted. Reads the RPC node, falling back
+ * to the indexer for transactions outside its retention window. Returns null
+ * when neither has them, and throws if the RPC fails and the indexer can't help.
+ */
+export async function getTransactionEvents(txHash: string): Promise<ContractEvent[] | null> {
+  let rpcFailure: { error: unknown } | undefined;
+  try {
+    const res = await server().getTransaction(txHash);
+    if (res.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) {
+      const timestamp = new Date(res.createdAt * 1000).toISOString();
+      // Grouped by operation; ids match the ones the indexer assigns.
+      return res.events.contractEventsXdr.flatMap((events, opIndex) =>
+        events.flatMap((event, eventIndex) => {
+          const contractId = event.contractId() as unknown as Buffer | null;
+          if (event.type().name !== "contract" || !contractId) return [];
+          const body = event.body().v0();
+          return [
+            {
+              id: `${txHash}-${opIndex}-${eventIndex}`,
+              contractId: StrKey.encodeContract(contractId),
+              type: "contract",
+              topic: body.topics().map(scValToDisplay),
+              value: scValToDisplay(body.data()),
+              txHash,
+              ledger: res.ledger,
+              timestamp,
+            },
+          ];
+        })
+      );
+    }
+  } catch (error) {
+    rpcFailure = { error };
+  }
+
+  const indexed = await getIndexedTransactionEvents(txHash);
+  if (indexed.length > 0) return indexed.map(fromIndexedEvent);
+  if (rpcFailure) throw rpcFailure.error;
+  return null;
 }
 
 interface RpcEventsResult {
@@ -350,17 +405,33 @@ interface RpcEventsResult {
   error: string | null;
 }
 
-async function getContractEventsFromRpc(contractId: string, limit: number): Promise<RpcEventsResult> {
+/** The most events one getEvents call may return. */
+const RPC_MAX_EVENTS = 10_000;
+
+async function getContractEventsFromRpc(
+  contractId: string,
+  limit: number,
+  range: HistoryRange = {}
+): Promise<RpcEventsResult> {
   try {
     const s = server();
     const latest = await s.getLatestLedger();
-    const startLedger = Math.max(1, latest.sequence - 17280);
+    const startLedger = Math.max(1, latest.sequence - 17280, range.ledgerFrom ?? 1);
+    const lastLedger = Math.min(latest.sequence, range.ledgerTo ?? latest.sequence);
+    // The range lies wholly outside the retention window.
+    if (startLedger > lastLedger) return { items: [], error: null };
+    // RPC can't filter by time, so fetch as much as it allows and filter here.
+    const byTime = Boolean(range.startTime || range.endTime);
     const res = await s.getEvents({
       startLedger,
+      // endLedger is exclusive.
+      ...(lastLedger < latest.sequence ? { endLedger: lastLedger + 1 } : {}),
       filters: [{ type: "contract", contractIds: [contractId] }],
-      limit,
+      limit: byTime ? RPC_MAX_EVENTS : limit,
     });
     const items = res.events
+      .filter((e) => isWithinTimeRange(e.ledgerClosedAt, range))
+      .slice(0, limit)
       .map((e) => ({
         id: e.id,
         contractId,
@@ -409,11 +480,16 @@ export async function getInvocationHistoryPage(
     };
   }
   if (request.before) return { items: [], nextCursor: null };
-  return { items: await getInvocationHistoryFromRpc(contractId, request.limit), nextCursor: null };
+  const items = await getInvocationHistoryFromRpc(contractId, request.limit, request.range);
+  return { items, nextCursor: null };
 }
 
-async function getInvocationHistoryFromRpc(contractId: string, limit: number): Promise<InvocationHistoryItem[]> {
-  const { items: events } = await getContractEventsFromRpc(contractId, 200);
+async function getInvocationHistoryFromRpc(
+  contractId: string,
+  limit: number,
+  range?: HistoryRange
+): Promise<InvocationHistoryItem[]> {
+  const { items: events } = await getContractEventsFromRpc(contractId, 200, range);
   const txHashes = Array.from(new Set(events.map((e) => e.txHash))).slice(0, limit);
 
   const CONCURRENCY = 4;

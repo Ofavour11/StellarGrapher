@@ -7,6 +7,8 @@
 /** The most rows one page may return. */
 export const MAX_PAGE_SIZE = 100;
 
+import type { HistoryRange } from "./history-range";
+
 export interface HistoryCursor {
   ledger: number;
   id: string;
@@ -15,6 +17,7 @@ export interface HistoryCursor {
 export interface PageRequest {
   limit: number;
   before?: HistoryCursor;
+  range?: HistoryRange;
 }
 
 export interface HistoryPage<T> {

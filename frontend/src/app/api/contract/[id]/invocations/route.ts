@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getInvocationHistoryPage } from "@/lib/soroban";
 import { parsePageRequest } from "@/lib/history-cursor";
+import { parseHistoryRange } from "@/lib/history-range";
 import { INVOCATION_PAGE_SIZE } from "@/lib/contract-lists";
 import { rateLimitRequest } from "@/lib/rate-limit";
 import { isValidContractId } from "@/lib/route-params";
@@ -105,7 +106,8 @@ function corsHeaders(req: Request): Record<string, string> {
   const headers: Record<string, string> = {
     Vary: "Origin",
     "Access-Control-Allow-Methods": "GET, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Request-ID",
+    "Access-Control-Expose-Headers": "X-Request-ID",
     "Access-Control-Max-Age": "600",
   };
 
@@ -169,13 +171,18 @@ export const GET = apiRoute(async (req: Request, { params }: Params) => {
   const url = new URL(req.url);
   const format = url.searchParams.get("format");
 
+  const { range, error: rangeError } = parseHistoryRange(url);
+  if (rangeError) {
+    return apiError(400, "INVALID_RANGE", rangeError, { headers: cors });
+  }
+
   if (format === "csv") {
     const request = parsePageRequest(url, INVOCATION_PAGE_SIZE);
     if (!request) {
       return apiError(400, "INVALID_CURSOR", "Invalid cursor", { headers: cors });
     }
 
-    const { items } = await getInvocationHistoryPage(params.id, request);
+    const { items } = await getInvocationHistoryPage(params.id, { ...request, range });
     const header = ["ledger", "timestamp", "txHash", "function", "args", "successful"];
     const rows = items.map((invocation) =>
       [
@@ -214,7 +221,7 @@ export const GET = apiRoute(async (req: Request, { params }: Params) => {
   if (url.searchParams.has("dir") && !sort) {
     return apiError(400, "INVALID_SORT", "Invalid sort direction", { headers: cors });
   }
-  const { items, nextCursor } = await getInvocationHistoryPage(params.id, request);
+  const { items, nextCursor } = await getInvocationHistoryPage(params.id, { ...request, range });
 
   const sorted = sort
     ? [...items].sort((a, b) => {

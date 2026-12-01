@@ -4,6 +4,7 @@ import { rateLimitRequest } from "@/lib/rate-limit";
 import { apiError } from "@/lib/api-error";
 import { apiRoute, methodNotAllowed } from "@/lib/api-route";
 import { toContractAbi } from "@/lib/contract-abi";
+import { cacheHeaders, ledgerEtag, notModified } from "@/lib/http-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -33,11 +34,16 @@ export const GET = apiRoute(async (req: Request, { params }: Params) => {
   // Stellar Asset Contracts are built into the protocol: no WASM, so no spec.
   if (info.executable !== "wasm") return noSpec();
 
+  const seq = info.lastModifiedLedgerSeq;
+  const etag = seq === undefined ? null : ledgerEtag("abi", seq);
+  const unchanged = etag && notModified(req, etag);
+  if (unchanged) return unchanged;
+
   const wasm = await getContractWasmInfo(params.id);
   if (!wasm) return apiError(502, "UPSTREAM_ERROR", "Could not fetch WASM bytecode");
   if (!wasm.hasSpec) return noSpec();
 
-  return NextResponse.json(toContractAbi(wasm));
+  return NextResponse.json(toContractAbi(wasm), { headers: etag ? cacheHeaders(etag) : undefined });
 });
 
 export const { POST, PUT, PATCH, DELETE } = {

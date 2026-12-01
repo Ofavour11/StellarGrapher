@@ -166,6 +166,7 @@ model ContractEventRecord {
 
   @@index([contractId, ledger, eventIndex])
   @@index([contractId, ledger])
+  @@index([txHash])
 }
 
 // SEP-41 token events (transfer, mint, burn, approve), decoded out of the

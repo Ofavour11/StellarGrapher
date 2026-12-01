@@ -1,5 +1,6 @@
 import { apiError } from "./api-error";
 import { compressResponse } from "./compression";
+import { logger } from "./logger";
 
 /**
  * Wrap a route handler so that anything it throws becomes a structured 500, and
@@ -15,7 +16,7 @@ export function apiRoute<Rest extends unknown[]>(
     try {
       res = await handler(req, ...rest);
     } catch (err) {
-      console.error(`[api] unhandled error for ${new URL(req.url).pathname}`, err);
+      logger.error(`[api] unhandled error for ${new URL(req.url).pathname}`, err);
       const failure = apiError(500, "INTERNAL_ERROR", "Internal server error");
       res = decorate ? decorate(req, failure) : failure;
     }
