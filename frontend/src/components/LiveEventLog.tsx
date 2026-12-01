@@ -75,7 +75,7 @@ export default function LiveEventLog({
   useEffect(() => {
     const id = setInterval(async () => {
       try {
-        const res = await fetch(`/api/contract/${contractId}/events`);
+        const res = await fetch(`/api/contract/${contractId}/events?limit=${limit}`);
         const data = await res.json();
         if (!res.ok || data.error) {
           setError(apiErrorMessage(data) ?? "The RPC node rejected the request.");
@@ -89,7 +89,7 @@ export default function LiveEventLog({
       }
     }, intervalMs);
     return () => clearInterval(id);
-  }, [contractId, intervalMs]);
+  }, [contractId, intervalMs, limit]);
 
   return (
     <>

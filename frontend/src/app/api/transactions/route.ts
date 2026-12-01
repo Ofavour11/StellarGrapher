@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { apiRoute } from "@/lib/api-route";
 import { getTransactionsPage } from "@/lib/horizon";
 import { sorobanOperationTypes } from "@/lib/xdr";
 import { rateLimitRequest } from "@/lib/rate-limit";
@@ -7,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 const PAGE_SIZE = 20;
 
-export async function GET(req: Request) {
+export const GET = apiRoute(async (req: Request) => {
   // Scrolling through history asks for many pages in quick succession.
   const limited = rateLimitRequest(req, { scope: "transactions", max: 120 });
   if (limited) return limited;
@@ -31,4 +32,4 @@ export async function GET(req: Request) {
   } catch {
     return NextResponse.json({ error: "Couldn't load transactions" }, { status: 502 });
   }
-}
+});

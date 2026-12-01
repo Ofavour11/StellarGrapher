@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { logger } from "@/lib/logger";
 import { getContractInfo, getContractWasmInfo, getContractEventsPage, getInvocationHistoryPage, getFullStorageEntries, isRpcUnreachableError } from "@/lib/soroban";
 import { isIndexerConfigured } from "@/lib/indexed-db";
 import ContractOverview from "@/components/ContractOverview";
@@ -68,7 +69,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   try {
     info = await getContractInfo(contractId);
   } catch (error) {
-    console.warn("[contract] metadata lookup failed", error);
+    logger.warn("[contract] metadata lookup failed", error);
   }
   const title = `Contract ${contractId}`;
   const description = info

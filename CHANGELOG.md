@@ -12,13 +12,25 @@ Unreleased changes live on `main` until a tagged release is cut.
 ## [Unreleased]
 
 ### Changed
+- **Breaking:** `/api/contract/[id]/wasm` returns the raw `application/wasm` bytecode; the former JSON moved to `?format=json` (#41)
+- **Breaking:** `/api/account/[id]/contracts` items are now `{ contractId, deployedAtLedger, deployedAt }`, and the route answers 503 without an indexer and 404 for an unknown account (#42)
+- `/api/contract/[id]/events` returns 25 events per page by default, down from 50 (#44)
 - **Breaking:** every API error is now `{ error: { code, message, details? } }`; the former top-level `error` string, `code`, `rpcUrl` and `docsUrl` fields moved into it (#51)
+- `/api/contract/[id]/simulate` is limited to 5 requests per minute, down from 10 (#58)
 
 ### Added
+- `/api/stats/network` reports TPS, average ledger close time, active contract count and the latest ledger (#43)
 - Event and invocation APIs filter by ledger or time range (#45)
 - Contract, WASM, ABI and ledger APIs send ETag and Cache-Control headers and answer 304 (#46)
 - `/api/contract/[id]/storage/keys` pages through a contract's storage keys (#47)
 - API responses send a strict Content-Security-Policy, documented in the self-hosting guide (#48)
+- `/api/health` reports RPC, Horizon and Postgres status for load balancers and monitoring (#57)
+- Simulation results include a `feeBreakdown` and the `resources` used (#59)
+- `/api/contract/[id]/wasm` is cacheable for an hour and supports `ETag` revalidation (#60)
+- Every response carries an `X-Request-ID` header, echoed from the client when sent, and server log lines are prefixed with it (#53)
+- `/api/tx/[hash]/events` returns the contract events a transaction emitted (#54)
+- `/api/ledger/[seq]/contracts` lists the contracts existing at a ledger, paginated; requires the indexer (#55)
+- OpenAPI 3.1 spec served at `/api/openapi.json` and validated in CI (#56)
 - The explorer transaction list scrolls infinitely through history and filters by Soroban operation type, a network stats page charts recent transaction fees, and contract invocations can be copied as cURL (#25, #26, #27, #28)
 - `/api/contract/[id]/abi` returns the parsed contract spec (#52)
 - `/api/search` returns categorised hits across contracts, transactions, accounts and ledgers (#50)

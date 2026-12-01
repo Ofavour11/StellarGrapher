@@ -3,6 +3,7 @@ import { getContractEventsPage } from "@/lib/soroban";
 import { parsePageRequest } from "@/lib/history-cursor";
 import { parseHistoryRange } from "@/lib/history-range";
 import { EVENT_PAGE_SIZE } from "@/lib/contract-lists";
+import { EVENT_API_DEFAULT_LIMIT, EVENT_PAGE_SIZE } from "@/lib/contract-lists";
 import { rateLimitRequest } from "@/lib/rate-limit";
 import { isValidContractId } from "@/lib/route-params";
 import { apiError } from "@/lib/api-error";
@@ -35,7 +36,8 @@ function corsHeaders(req: Request): Record<string, string> {
   const allowOrigin = resolveAllowedOrigin(req);
   const headers: Record<string, string> = {
     "Access-Control-Allow-Methods": "GET, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Request-ID",
+    "Access-Control-Expose-Headers": "X-Request-ID",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",
   };
@@ -128,7 +130,7 @@ export const GET = apiRoute(async (req: Request, { params }: Params) => {
     });
   }
 
-  const request = parsePageRequest(url, EVENT_PAGE_SIZE);
+  const request = parsePageRequest(url, EVENT_API_DEFAULT_LIMIT);
   if (!request) {
     return apiError(400, "INVALID_CURSOR", "Invalid cursor", { headers: cors });
   }

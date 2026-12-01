@@ -1,3 +1,4 @@
+import { logger } from "@/lib/logger";
 import { getAccount, isNotFound } from "@/lib/horizon";
 import CopyButton from "@/components/CopyButton";
 import ContractCard from "@/components/ContractCard";
@@ -53,7 +54,7 @@ export default async function AccountPage({ params }: Props) {
   const contracts = await getIndexedAccountContracts(params.id, { limit: ACCOUNT_CONTRACT_PAGE_SIZE })
     .then((page) => page.items)
     .catch((err) => {
-      console.warn("[account] deployed contracts lookup failed", err);
+      logger.warn("[account] deployed contracts lookup failed", err);
       return [];
     });
   const ttls = await getContractTtls(contracts.map((c) => c.contractId));

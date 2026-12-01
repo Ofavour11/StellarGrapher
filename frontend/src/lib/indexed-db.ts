@@ -57,6 +57,21 @@ function getPool(): Pool {
   return pool;
 }
 
+let pendingPing: Promise<void> | undefined;
+
+/**
+ * Throws unless Postgres answers a trivial query. Calls made while one is still
+ * waiting share it, so a hung database can't tie up the pool with health checks.
+ */
+export function pingDatabase(): Promise<void> {
+  pendingPing ??= (async () => {
+    await getPool().query("SELECT 1");
+  })().finally(() => {
+    pendingPing = undefined;
+  });
+  return pendingPing;
+}
+
 export interface IndexedInvocation {
   txHash: string;
   ledger: number;
@@ -420,6 +435,80 @@ export async function getIndexedAccountContracts(
     })),
     nextCursor: page.nextCursor,
   };
+}
+
+/**
+ * How many distinct contracts were invoked or emitted an event after
+ * `sinceLedger`. Null without an indexer, since RPC can't answer this.
+ */
+export async function countIndexedActiveContracts(sinceLedger: number): Promise<number | null> {
+  if (!isIndexerConfigured()) return null;
+  const { rows } = await getPool().query(
+    `SELECT COUNT(*)::int AS count FROM (
+       SELECT "contractId" FROM "Invocation" WHERE ledger > $1
+       UNION
+       SELECT "contractId" FROM "ContractEventRecord" WHERE ledger > $1
+     ) AS active`,
+    [sinceLedger]
+  );
+  return rows[0].count;
+}
+
+/**
+ * One page of the contracts that existed at a ledger, i.e. were deployed at or
+ * before it, newest first. Only covers deployments the indexer has seen.
+ */
+export async function getIndexedLedgerContracts(
+  sequence: number,
+  { limit, before }: PageRequest
+): Promise<HistoryPage<{ contractId: string; createdAt: string }>> {
+  if (!isIndexerConfigured()) return { items: [], nextCursor: null };
+  // bigint: ledger sequences are unsigned 32-bit, which can exceed Postgres int.
+  const { rows } = await getPool().query(
+    `SELECT "contractId", "deploymentLedger", "createdAt"
+     FROM "Contract"
+     WHERE "deploymentLedger" <= $1::bigint
+       AND ($2::int IS NULL OR ("deploymentLedger", "contractId") < ($2::int, $3::text))
+     ORDER BY "deploymentLedger" DESC, "contractId" DESC
+     LIMIT $4`,
+    [sequence, before?.ledger ?? null, before?.id ?? null, limit + 1]
+  );
+  const page = takePage(
+    rows.map((r) => ({ ...r, ledger: r.deploymentLedger, id: r.contractId })),
+    limit
+  );
+  return {
+    items: page.rows.map((r) => ({
+      contractId: r.contractId,
+      createdAt: r.createdAt.toISOString(),
+    })),
+    nextCursor: page.nextCursor,
+  };
+}
+
+/** The contract events one transaction emitted, in emission order. */
+export async function getIndexedTransactionEvents(
+  txHash: string
+): Promise<IndexedSearchEvent[]> {
+  if (!isIndexerConfigured()) return [];
+  // type: skip the indexer's synthesized contract_created rows, which no contract emitted.
+  const { rows } = await getPool().query(
+    `SELECT "eventId", "contractId", type, topic, value, "txHash", ledger, "createdAt"
+     FROM "ContractEventRecord"
+     WHERE "txHash" = $1 AND type = 'contract'
+     ORDER BY split_part("eventId", '-', 2)::int, "eventIndex"`,
+    [txHash]
+  );
+  return rows.map((r) => ({
+    eventId: r.eventId,
+    contractId: r.contractId,
+    type: r.type,
+    topic: r.topic,
+    value: r.value,
+    txHash: r.txHash,
+    ledger: r.ledger,
+    createdAt: r.createdAt.toISOString(),
+  }));
 }
 
 export interface IndexedGap {

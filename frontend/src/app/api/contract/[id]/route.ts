@@ -37,6 +37,8 @@ function withCors<R extends Response>(req: Request, res: R): R {
   res.headers.set("Access-Control-Allow-Methods", "GET, OPTIONS");
   res.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-None-Match");
   res.headers.set("Access-Control-Expose-Headers", "ETag");
+  res.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-None-Match, X-Request-ID");
+  res.headers.set("Access-Control-Expose-Headers", "ETag, X-Request-ID");
   return res;
 }
 

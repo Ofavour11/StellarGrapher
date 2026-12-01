@@ -1,4 +1,4 @@
-import { Account, Address, BASE_FEE, Contract, Keypair, Networks, StrKey, TransactionBuilder, rpc, xdr } from "@stellar/stellar-sdk";
+import { Account, Address, BASE_FEE, Contract, Keypair, Networks, StrKey, TransactionBuilder, rpc, xdr, type Transaction } from "@stellar/stellar-sdk";
 import type {
   ContractEvent,
   ContractInfo,
@@ -15,7 +15,9 @@ import {
   scValToDisplay,
 } from "./xdr";
 import { config } from "./config";
+import { logger } from "./logger";
 import { parseWasmSections } from "./wasm-sections";
+import { getFeeRates, nonRefundableFee } from "./soroban-fees";
 import { MAX_TTL_IDS } from "./ttl";
 import { isWithinTimeRange, type HistoryRange } from "./history-range";
 import type { HistoryPage, PageRequest } from "./history-cursor";
@@ -28,6 +30,8 @@ import {
   getIndexedStorageEntries,
   getIndexedInvocationReturnValue,
   searchIndexedEvents,
+  getIndexedTransactionEvents,
+  type IndexedSearchEvent,
 } from "./indexed-db";
 
 const RPC_URL = config.sorobanRpcUrl;
@@ -101,7 +105,7 @@ export async function getContractInfo(contractId: string): Promise<ContractInfo 
       const latest = await server().getLatestLedger();
       ttl = Math.max(0, info.liveUntilLedgerSeq - latest.sequence);
     } catch (err) {
-      console.warn("[soroban] could not fetch latest ledger for contract TTL", err);
+      logger.warn("[soroban] could not fetch latest ledger for contract TTL", err);
     }
   }
 
@@ -134,7 +138,7 @@ export async function getContractTtls(contractIds: string[]): Promise<Record<str
     }
     return ttls;
   } catch (err) {
-    console.warn("[soroban] could not fetch contract TTLs", err);
+    logger.warn("[soroban] could not fetch contract TTLs", err);
     return {};
   }
 }
@@ -233,9 +237,50 @@ export async function getContractWasmInfo(contractId: string): Promise<ContractW
   }
 }
 
+/** A WASM contract's raw bytecode. Throws when the RPC node can't supply it. */
+export async function getContractWasm(contractId: string): Promise<Buffer> {
+  return server().getContractWasmByContractId(contractId);
+}
+
+const wasmUploadLedgerCache = new Map<string, number>();
+
+/**
+ * The ledger that wrote the WASM's code entry, i.e. when it was uploaded (or
+ * last restored from the archive). Null when it can't be read.
+ */
+export async function getWasmUploadLedger(wasmHash: string): Promise<number | null> {
+  const known = wasmUploadLedgerCache.get(wasmHash);
+  if (known !== undefined) return known;
+  try {
+    const key = xdr.LedgerKey.contractCode(
+      new xdr.LedgerKeyContractCode({ hash: Buffer.from(wasmHash, "hex") })
+    );
+    const { entries } = await server().getLedgerEntries(key);
+    const ledger = entries[0]?.lastModifiedLedgerSeq;
+    if (ledger === undefined) return null;
+    if (wasmUploadLedgerCache.size >= WASM_CACHE_MAX) {
+      const oldest = wasmUploadLedgerCache.keys().next().value;
+      if (oldest !== undefined) wasmUploadLedgerCache.delete(oldest);
+    }
+    wasmUploadLedgerCache.set(wasmHash, ledger);
+    return ledger;
+  } catch (err) {
+    console.warn("[soroban] could not read the WASM upload ledger", err);
+    return null;
+  }
+}
+
+/** Throws unless the Soroban RPC node answers and reports itself healthy. */
+export async function checkRpcHealth(): Promise<void> {
+  const { status } = await server().getHealth();
+  if (status !== "healthy") throw new Error(`Soroban RPC reports status "${status}"`);
+
+}
+
 /** Exported for testing only — clears the in-memory WASM ABI cache. */
 export function _clearWasmAbiCacheForTesting(): void {
   wasmAbiCache.clear();
+  wasmUploadLedgerCache.clear();
 }
 
 /**
@@ -297,8 +342,11 @@ export async function getContractEventsPage(
  */
 export async function searchEvents(query: string, limit = 20): Promise<ContractEvent[]> {
   if (!isIndexerConfigured()) return [];
-  const events = await searchIndexedEvents(query, limit);
-  return events.map((e) => ({
+  return (await searchIndexedEvents(query, limit)).map(fromIndexedEvent);
+}
+
+function fromIndexedEvent(e: IndexedSearchEvent): ContractEvent {
+  return {
     id: e.eventId,
     contractId: e.contractId,
     type: e.type,
@@ -307,7 +355,49 @@ export async function searchEvents(query: string, limit = 20): Promise<ContractE
     txHash: e.txHash,
     ledger: e.ledger,
     timestamp: e.createdAt,
-  }));
+  };
+}
+
+/**
+ * The contract events one transaction emitted. Reads the RPC node, falling back
+ * to the indexer for transactions outside its retention window. Returns null
+ * when neither has them, and throws if the RPC fails and the indexer can't help.
+ */
+export async function getTransactionEvents(txHash: string): Promise<ContractEvent[] | null> {
+  let rpcFailure: { error: unknown } | undefined;
+  try {
+    const res = await server().getTransaction(txHash);
+    if (res.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) {
+      const timestamp = new Date(res.createdAt * 1000).toISOString();
+      // Grouped by operation; ids match the ones the indexer assigns.
+      return res.events.contractEventsXdr.flatMap((events, opIndex) =>
+        events.flatMap((event, eventIndex) => {
+          const contractId = event.contractId() as unknown as Buffer | null;
+          if (event.type().name !== "contract" || !contractId) return [];
+          const body = event.body().v0();
+          return [
+            {
+              id: `${txHash}-${opIndex}-${eventIndex}`,
+              contractId: StrKey.encodeContract(contractId),
+              type: "contract",
+              topic: body.topics().map(scValToDisplay),
+              value: scValToDisplay(body.data()),
+              txHash,
+              ledger: res.ledger,
+              timestamp,
+            },
+          ];
+        })
+      );
+    }
+  } catch (error) {
+    rpcFailure = { error };
+  }
+
+  const indexed = await getIndexedTransactionEvents(txHash);
+  if (indexed.length > 0) return indexed.map(fromIndexedEvent);
+  if (rpcFailure) throw rpcFailure.error;
+  return null;
 }
 
 interface RpcEventsResult {
@@ -485,11 +575,82 @@ export interface SimulationResult {
   error?: string;
   resourceFeeStroops?: string;
   instructions?: number;
+  feeBreakdown?: FeeBreakdown;
+  resources?: SimulationResources;
+}
+
+/** Fees in stroops. */
+export interface FeeBreakdown {
+  /** The network's minimum inclusion fee; busy ledgers can require more. */
+  inclusionFee: string;
+  /** The whole resource fee, including its refundable part. */
+  resourceFee: string;
+  /**
+   * The part of the resource fee that pays for rent, events and the return
+   * value, with any excess returned. Null when the network's fee rates can't be read.
+   */
+  refundableFee: string | null;
+}
+
+export interface SimulationResources {
+  instructions: number;
+  readBytes: number;
+  writeBytes: number;
+  /** Ledger entries in the read-only footprint. */
+  readEntries: number;
+  /** Ledger entries in the read-write footprint. */
+  writeEntries: number;
+}
+
+/** One signature on a transaction envelope: hint, length prefix and ed25519 signature. */
+const SIGNATURE_BYTES = 72;
+
+/**
+ * The resource fee less its non-refundable part, which is derived from the
+ * network's fee rates since `simulateTransaction` doesn't report the split.
+ */
+async function estimateRefundableFee(
+  tx: Transaction,
+  sim: rpc.Api.SimulateTransactionSuccessResponse
+): Promise<string | null> {
+  try {
+    const rates = await getFeeRates(server());
+    const data = sim.transactionData.build();
+    const resources = data.resources();
+    const footprint = resources.footprint();
+    // Contract data and code are held in memory; only other entries, and
+    // archived ones being restored, are charged as disk reads.
+    const classicEntries = [...footprint.readOnly(), ...footprint.readWrite()].filter(
+      (key) => !["contractData", "contractCode"].includes(key.switch().name)
+    ).length;
+    const ext = data.ext();
+    const restored = ext.switch() === 1 ? ext.resourceExt().archivedSorobanEntries().length : 0;
+    const signedSize =
+      rpc.assembleTransaction(tx, sim).build().toEnvelope().toXDR().length + SIGNATURE_BYTES;
+
+    const refundable =
+      BigInt(sim.minResourceFee) -
+      nonRefundableFee(
+        {
+          instructions: resources.instructions(),
+          diskReadEntries: classicEntries + restored,
+          writeEntries: footprint.readWrite().length,
+          diskReadBytes: resources.diskReadBytes(),
+          writeBytes: resources.writeBytes(),
+          transactionSizeBytes: signedSize,
+        },
+        rates
+      );
+    return String(refundable > BigInt(0) ? refundable : BigInt(0));
+  } catch (err) {
+    console.warn("[soroban] could not estimate the refundable fee", err);
+    return null;
+  }
 }
 
 /**
  * Simulate a read-only contract call against the configured network and return
- * its result, resource fee, and CPU instructions. Never mutates state; a failed
+ * its result, fee breakdown, and resource usage. Never mutates state; a failed
  * simulation is reported with `success: false` and an `error` message.
  */
 export async function simulateInvocation(
@@ -517,11 +678,24 @@ export async function simulateInvocation(
       return { success: false, error: sim.error };
     }
     const resources = sim.transactionData.build().resources();
+    const footprint = resources.footprint();
     return {
       success: true,
       returnValue: sim.result?.retval ? scValToDisplay(sim.result.retval) : undefined,
       resourceFeeStroops: String(sim.minResourceFee),
       instructions: resources.instructions(),
+      feeBreakdown: {
+        inclusionFee: BASE_FEE,
+        resourceFee: String(sim.minResourceFee),
+        refundableFee: await estimateRefundableFee(tx, sim),
+      },
+      resources: {
+        instructions: resources.instructions(),
+        readBytes: resources.diskReadBytes(),
+        writeBytes: resources.writeBytes(),
+        readEntries: footprint.readOnly().length,
+        writeEntries: footprint.readWrite().length,
+      },
     };
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : String(err) };
